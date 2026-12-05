@@ -237,6 +237,7 @@ internal sealed class MonkeysphereMigrationConnectionFactory(
 internal interface IDomainDatabaseMigrator
 {
     Task MigrateAsync(Guid domainId, CancellationToken cancellationToken = default);
+    Task<bool> IsCurrentAsync(Guid domainId, CancellationToken cancellationToken = default);
 }
 
 internal sealed class DomainDatabaseMigrator(
@@ -245,6 +246,33 @@ internal sealed class DomainDatabaseMigrator(
     IDnaXDatabaseMigrator migrator) : IDomainDatabaseMigrator, IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
+
+    public async Task<bool> IsCurrentAsync(Guid domainId, CancellationToken cancellationToken = default)
+    {
+        string path = paths.ResolveWritable(DomainStoragePaths.DatabaseRelativePath(domainId));
+        if (!File.Exists(path)) return false;
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            target.Path = path;
+            var status = await migrator.GetStatusAsync(MonkeysphereDataExtensions.DatabaseName, cancellationToken).ConfigureAwait(false);
+            if (status.State != DnaXMigrationState.Current) return false;
+            await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 3,
+            }.ToString());
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await connection.ExecuteAsync(new CommandDefinition(
+                "SELECT 1 FROM Records CROSS JOIN RecordTypes CROSS JOIN FieldDefinitions CROSS JOIN FieldValues CROSS JOIN Relationships LIMIT 0;",
+                cancellationToken: cancellationToken)).ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            target.Path = null;
+            _gate.Release();
+        }
+    }
 
     public async Task MigrateAsync(Guid domainId, CancellationToken cancellationToken = default)
     {

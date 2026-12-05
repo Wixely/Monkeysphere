@@ -21,6 +21,13 @@ using Monkeysphere.Web.Remote;
 using Monkeysphere.Web.Security;
 using Monkeysphere.Web;
 
+if (args.Contains("--healthcheck", StringComparer.Ordinal))
+{
+    using var probe = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+    try { return (await probe.GetAsync("http://127.0.0.1:8080/health/ready")).IsSuccessStatusCode ? 0 : 1; }
+    catch (HttpRequestException) { return 1; }
+    catch (OperationCanceledException) { return 1; }
+}
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
 string writableDataRoot = ResolveDataRoot(builder.Configuration, builder.Environment);
@@ -33,7 +40,7 @@ if (restorePackage is not null)
 {
     string rollback = await OfflineBackupRestore.RestoreAsync(restorePackage, writableDataRoot);
     Console.WriteLine($"Restore completed. Previous data was retained at: {rollback}");
-    return;
+    return 0;
 }
 
 builder.Host.UseWindowsService(options => options.ServiceName = "Monkeysphere");
@@ -204,7 +211,7 @@ if (trustedProxies.Length > 0)
 {
     builder.Services.Configure<ForwardedHeadersOptions>(options =>
     {
-        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
         options.ForwardLimit = 1;
         options.RequireHeaderSymmetry = true;
         options.KnownProxies.Clear();
@@ -259,7 +266,16 @@ app.UseAntiforgery();
 
 app.MapStaticAssets().AllowAnonymous();
 app.MapGet("/health/live", () => Results.Ok(new { status = "alive" })).AllowAnonymous();
-app.MapGet("/health/ready", () => Results.Ok(new { status = "ready" })).AllowAnonymous();
+app.MapGet("/health/ready", async (HttpContext context, IDnaXDatabaseMigrator migrator, CancellationToken token) =>
+{
+    try
+    {
+        bool ready = await context.RequestServices.AreDomainDatabasesReadyAsync(token)
+            && (await migrator.GetStatusAsync("RemoteAccess", token)).State == DnaXMigrationState.Current;
+        return ready ? Results.Ok(new { status = "ready" }) : Results.Json(new { status = "not-ready" }, statusCode: 503);
+    }
+    catch (Exception error) when (error is not OperationCanceledException) { return Results.Json(new { status = "not-ready" }, statusCode: 503); }
+}).AllowAnonymous();
 app.MapAdministratorAuthentication();
 app.MapDomainSelection();
 app.MapRecordImages();
@@ -273,6 +289,7 @@ app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 
 await app.RunAsync();
+return 0;
 
 static string? RestorePackageArgument(string[] arguments)
 {

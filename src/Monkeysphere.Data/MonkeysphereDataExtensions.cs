@@ -12,6 +12,21 @@ public static class MonkeysphereDataExtensions
 {
     public const string DatabaseName = "Monkeysphere";
 
+    public static async Task<bool> AreDomainDatabasesReadyAsync(this IServiceProvider services, CancellationToken token = default)
+    {
+        var migrator = services.GetRequiredService<IDnaXDatabaseMigrator>();
+        foreach (string name in new[] { DomainRegistrySchema.DatabaseName, RemoteUploadSchema.DatabaseName })
+        {
+            if ((await migrator.GetStatusAsync(name, token).ConfigureAwait(false)).State != DnaXMigrationState.Current) return false;
+        }
+        var databases = services.GetRequiredService<IDomainDatabaseMigrator>();
+        foreach (var domain in services.GetRequiredService<IDomainRegistry>().All)
+        {
+            if (!await databases.IsCurrentAsync(domain.Id, token).ConfigureAwait(false)) return false;
+        }
+        return true;
+    }
+
     public static IServiceCollection AddMonkeysphereData(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);

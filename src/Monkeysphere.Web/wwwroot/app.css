@@ -3824,3 +3824,17 @@ dd {
         transform: none;
     }
 }
+
+:root, :root[data-theme] {
+    --app-background: var(--paper);
+    --app-surface: var(--panel);
+    --app-surface-raised: var(--panel-warm);
+    --app-text: var(--ink);
+    --app-muted: var(--muted);
+    --app-border: var(--line-strong);
+    --app-focus: var(--focus-ring);
+    --app-danger: var(--danger);
+    --app-accent: var(--accent);
+}
+.app-appearance-selector { font-size: .82rem; }
+.site-header .app-appearance-selector > span { color: var(--header-muted); }

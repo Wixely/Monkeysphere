@@ -3,7 +3,7 @@
 @inject IDomainCatalog Domains
 @inject ICurrentDomain CurrentDomain
 @inject NavigationManager Navigation
-@inject AuthenticationStateProvider AuthenticationStateProvider
+
 
 <a class="skip-link" href="#main-content">Skip to main content</a>
 
@@ -51,8 +51,8 @@
             </details>
         </Authorized>
     </AuthorizeView>
-    <button type="button" class="theme-toggle" data-theme-toggle aria-label="Use dark theme" aria-pressed="false" title="Use dark theme">
-        <span data-theme-icon aria-hidden="true">☾</span>
+    <button type="button" class="theme-toggle" data-theme-toggle aria-label="Use light theme" aria-pressed="true" title="Use light theme">
+        <span data-theme-icon aria-hidden="true">&#x2600;</span>
     </button>
     <AuthorizeView>
         <Authorized>
@@ -74,6 +74,8 @@
 </div>
 
 @code {
+    [CascadingParameter] private Task<AuthenticationState> CurrentAuthenticationState { get; set; } = default!;
+
     private string CurrentDomainName => Domains.TryGet(CurrentDomain.Id, out MonkeysphereDomain? domain)
         ? domain?.Name ?? "Default"
         : "Default";
@@ -82,7 +84,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        AuthenticationState authentication = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        AuthenticationState authentication = await CurrentAuthenticationState;
         string path = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0];
         if (authentication.User.Identity?.IsAuthenticated == true &&
             !string.Equals(path, "setup", StringComparison.OrdinalIgnoreCase) &&

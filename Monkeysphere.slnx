@@ -9,4 +9,7 @@
     <Project Path="tests/Monkeysphere.Data.Tests/Monkeysphere.Data.Tests.csproj" />
     <Project Path="tests/Monkeysphere.Web.Tests/Monkeysphere.Web.Tests.csproj" />
   </Folder>
+  <Folder Name="/vendor/">
+    <Project Path="vendor/SelfHosted.AppShell/SelfHosted.AppShell.csproj" />
+  </Folder>
 </Solution>

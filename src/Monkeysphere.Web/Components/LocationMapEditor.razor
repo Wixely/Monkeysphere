@@ -21,15 +21,23 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender)
+        try
         {
-            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./map-editor.js");
-            _reference = DotNetObjectReference.Create(this);
-            await _module.InvokeVoidAsync("create", _element, _reference, Latitude, Longitude);
+            if (firstRender)
+            {
+                _module = await JS.InvokeAsync<IJSObjectReference>("import", "./map-editor.js");
+                _reference = DotNetObjectReference.Create(this);
+                await _module.InvokeVoidAsync("create", _element, _reference, Latitude, Longitude);
+            }
+            else if (_module is not null)
+            {
+                await _module.InvokeVoidAsync("update", _element, Latitude, Longitude);
+            }
+
         }
-        else if (_module is not null)
+        catch (Microsoft.JSInterop.JSDisconnectedException error)
         {
-            await _module.InvokeVoidAsync("update", _element, Latitude, Longitude);
+            throw new TaskCanceledException("The browser disconnected before the operation finished.", error);
         }
     }
 

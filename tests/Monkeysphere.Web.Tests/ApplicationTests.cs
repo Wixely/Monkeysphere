@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DnaX.RemoteAccess;
+using DnaX.Hosting;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -29,6 +30,28 @@ public sealed partial class ApplicationTests : IClassFixture<MonkeysphereApplica
     private readonly MonkeysphereApplicationFactory _factory;
 
     public ApplicationTests(MonkeysphereApplicationFactory factory) => _factory = factory;
+
+    [Fact]
+    public async Task MissingDomainTableFailsReadinessWithoutChangingLiveness()
+    {
+        await using var factory = new MonkeysphereApplicationFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/ready")).StatusCode);
+        var paths = factory.Services.GetRequiredService<IDnaXPaths>();
+        string path = paths.ResolveWritable("monkeysphere.db");
+        await using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path, Mode = SqliteOpenMode.ReadWrite, Pooling = false,
+        }.ToString()))
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DROP TABLE Relationships";
+            await command.ExecuteNonQueryAsync();
+        }
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/health/ready")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live")).StatusCode);
+    }
 
     [Fact]
     public async Task HealthEndpointsAreAnonymous()
@@ -120,9 +143,11 @@ public sealed partial class ApplicationTests : IClassFixture<MonkeysphereApplica
         Assert.DoesNotContain("tile.openstreetmap.org", recordMapScript, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, themeBehavior.StatusCode);
         string themeScript = await themeBehavior.Content.ReadAsStringAsync();
-        Assert.Contains("monkeysphere.theme", themeScript, StringComparison.Ordinal);
-        Assert.Contains("localStorage.setItem", themeScript, StringComparison.Ordinal);
-        Assert.Contains("Blazor?.addEventListener('enhancedload'", themeScript, StringComparison.Ordinal);
+        Assert.Contains("SelfHostedAppearance.set", themeScript, StringComparison.Ordinal);
+        Assert.Contains("monkeysphere:themechanged", themeScript, StringComparison.Ordinal);
+        string appearanceScript = await client.GetStringAsync("/_content/SelfHosted.AppShell/appearance.js");
+        Assert.Contains("localStorage.setItem", appearanceScript, StringComparison.Ordinal);
+        Assert.Contains("enhancedload", appearanceScript, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, comboboxBehavior.StatusCode);
         Assert.Contains("combobox-input", await comboboxBehavior.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
@@ -390,7 +415,7 @@ public sealed partial class ApplicationTests : IClassFixture<MonkeysphereApplica
         Assert.Contains("Occasion " + suffix, dashboardSettingsHtml, StringComparison.Ordinal);
         Assert.Contains("role=\"combobox\"", recordsHtml, StringComparison.Ordinal);
         Assert.Contains("aria-autocomplete=\"list\"", recordsHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("<select", recordsHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<select", recordsHtml[recordsHtml.IndexOf("<main", StringComparison.Ordinal)..], StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Upcoming exact dates", calendarHtml, StringComparison.Ordinal);
         Assert.Contains("View type " + suffix, calendarHtml, StringComparison.Ordinal);
         Assert.Contains("Remind me", calendarHtml, StringComparison.Ordinal);
@@ -422,6 +447,8 @@ public sealed partial class ApplicationTests : IClassFixture<MonkeysphereApplica
         Assert.DoesNotContain("Relationship type", graphHtml, StringComparison.Ordinal);
         Assert.Contains("Skip to main content", graphHtml, StringComparison.Ordinal);
         Assert.Contains("data-theme-toggle", graphHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-appearance-selector", graphHtml, StringComparison.Ordinal);
+        Assert.Contains("data-storage-key=\"monkeysphere.theme\"", graphHtml, StringComparison.Ordinal);
         Assert.Contains("theme.js", graphHtml, StringComparison.Ordinal);
         Assert.Equal("text/calendar", calendarExport.Content.Headers.ContentType?.MediaType);
         Assert.Equal("monkeysphere-calendar.ics", calendarExport.Content.Headers.ContentDisposition?.FileName);
@@ -907,6 +934,7 @@ public class MonkeysphereApplicationFactory : WebApplicationFactory<Program>
         // later application-configuration callback is applied by the test host.
         builder.UseSetting("MONKEYSPHERE_DATA_ROOT", _dataRoot);
         builder.UseEnvironment("Testing");
+        builder.UseStaticWebAssets();
         builder.ConfigureAppConfiguration((_, configuration) =>
         {
             configuration.AddInMemoryCollection(new Dictionary<string, string?>

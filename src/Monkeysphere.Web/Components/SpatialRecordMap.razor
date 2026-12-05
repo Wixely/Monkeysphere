@@ -80,22 +80,30 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender)
+        try
         {
-            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./record-map.js");
-            _reference = DotNetObjectReference.Create(this);
-            await _module.InvokeVoidAsync(
-                "create",
-                _element,
-                _reference,
-                Entries,
-                ExternalTilesEnabled ? OpenStreetMapTileUrl : null);
-            _needsUpdate = false;
+            if (firstRender)
+            {
+                _module = await JS.InvokeAsync<IJSObjectReference>("import", "./record-map.js");
+                _reference = DotNetObjectReference.Create(this);
+                await _module.InvokeVoidAsync(
+                    "create",
+                    _element,
+                    _reference,
+                    Entries,
+                    ExternalTilesEnabled ? OpenStreetMapTileUrl : null);
+                _needsUpdate = false;
+            }
+            else if (_needsUpdate && _module is not null)
+            {
+                await _module.InvokeVoidAsync("update", _element, Entries);
+                _needsUpdate = false;
+            }
+
         }
-        else if (_needsUpdate && _module is not null)
+        catch (Microsoft.JSInterop.JSDisconnectedException error)
         {
-            await _module.InvokeVoidAsync("update", _element, Entries);
-            _needsUpdate = false;
+            throw new TaskCanceledException("The browser disconnected before the operation finished.", error);
         }
     }
 

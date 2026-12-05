@@ -1,4 +1,4 @@
-﻿@page "/graph"
+@page "/graph"
 @attribute [Authorize]
 @rendermode InteractiveServer
 @implements IAsyncDisposable
@@ -1111,50 +1111,57 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender)
+        try
         {
-            _preferencesModule = await JS.InvokeAsync<IJSObjectReference>("import", "./graph-preferences.js");
-            // The stage is rendered whether or not the view has any nodes, so registering
-            // once here stays valid for the life of the page: a filter that empties the
-            // graph does not take the fullscreen element away with it.
-            _selfReference = DotNetObjectReference.Create(this);
-            _fullscreenAvailable = await _preferencesModule.InvokeAsync<bool>("initFullscreen", _stage, _selfReference);
+            if (firstRender)
+            {
+                _preferencesModule = await JS.InvokeAsync<IJSObjectReference>("import", "./graph-preferences.js");
+                // The stage is rendered whether or not the view has any nodes, so registering
+                // once here stays valid for the life of the page: a filter that empties the
+                // graph does not take the fullscreen element away with it.
+                _selfReference = DotNetObjectReference.Create(this);
+                _fullscreenAvailable = await _preferencesModule.InvokeAsync<bool>("initFullscreen", _stage, _selfReference);
 
-            // Read before the branch below, not inside it. Whether this domain saves itself has to
-            // be known whether or not a view is already open — and a view being open is the only
-            // case where it does anything.
-            _autoSave = string.Equals(
-                await _preferencesModule.InvokeAsync<string>(
-                    "loadDomainSetting", "autosave", CurrentDomain.Id.ToString("D"), "off"),
-                "on",
-                StringComparison.Ordinal);
-            if (_fullscreenAvailable || _autoSave)
-            {
-                StateHasChanged();
-            }
-
-            if (_editingGraphViewId.HasValue)
-            {
-                await SaveRecordTypePreferencesAsync();
-            }
-            else
-            {
-                string[]? hiddenIds = await _preferencesModule.InvokeAsync<string[]?>(
-                    "loadHiddenRecordTypeIds", CurrentDomain.Id.ToString("D"));
-                if (hiddenIds is not null)
+                // Read before the branch below, not inside it. Whether this domain saves itself has to
+                // be known whether or not a view is already open — and a view being open is the only
+                // case where it does anything.
+                _autoSave = string.Equals(
+                    await _preferencesModule.InvokeAsync<string>(
+                        "loadDomainSetting", "autosave", CurrentDomain.Id.ToString("D"), "off"),
+                    "on",
+                    StringComparison.Ordinal);
+                if (_fullscreenAvailable || _autoSave)
                 {
-                    _selectedRecordTypeIds.Clear();
-                    _selectedRecordTypeIds.UnionWith(
-                        GraphRecordTypeVisibility.Shown(_recordTypes.Select(type => type.Id), hiddenIds));
-                    await ReloadAsync();
                     StateHasChanged();
                 }
+
+                if (_editingGraphViewId.HasValue)
+                {
+                    await SaveRecordTypePreferencesAsync();
+                }
+                else
+                {
+                    string[]? hiddenIds = await _preferencesModule.InvokeAsync<string[]?>(
+                        "loadHiddenRecordTypeIds", CurrentDomain.Id.ToString("D"));
+                    if (hiddenIds is not null)
+                    {
+                        _selectedRecordTypeIds.Clear();
+                        _selectedRecordTypeIds.UnionWith(
+                            GraphRecordTypeVisibility.Shown(_recordTypes.Select(type => type.Id), hiddenIds));
+                        await ReloadAsync();
+                        StateHasChanged();
+                    }
+                }
+            }
+
+            if (_preferencesModule is not null)
+            {
+                await _preferencesModule.InvokeVoidAsync("setUnsavedChanges", ShouldWarnAboutUnsavedChanges);
             }
         }
-
-        if (_preferencesModule is not null)
+        catch (Microsoft.JSInterop.JSDisconnectedException error)
         {
-            await _preferencesModule.InvokeVoidAsync("setUnsavedChanges", ShouldWarnAboutUnsavedChanges);
+            throw new TaskCanceledException("The browser disconnected before the operation finished.", error);
         }
     }
 
@@ -1608,17 +1615,24 @@
 
     private async Task ToggleFullscreenAsync()
     {
-        if (_preferencesModule is null)
+        try
         {
-            return;
-        }
+            if (_preferencesModule is null)
+            {
+                return;
+            }
 
-        // Nothing here sets _fullscreen. The browser reports what actually happened through
-        // FullscreenChanged, so a refused request leaves the control saying what is true rather
-        // than what was asked for.
-        _fullscreenMessage = await _preferencesModule.InvokeAsync<bool>("toggleFullscreen")
-            ? null
-            : "This browser would not allow the graph to fill the screen.";
+            // Nothing here sets _fullscreen. The browser reports what actually happened through
+            // FullscreenChanged, so a refused request leaves the control saying what is true rather
+            // than what was asked for.
+            _fullscreenMessage = await _preferencesModule.InvokeAsync<bool>("toggleFullscreen")
+                ? null
+                : "This browser would not allow the graph to fill the screen.";
+        }
+        catch (Microsoft.JSInterop.JSDisconnectedException error)
+        {
+            throw new TaskCanceledException("The browser disconnected before the operation finished.", error);
+        }
     }
 
     /// <summary>
@@ -1654,64 +1668,70 @@
 
     private async Task OpenMenuAsync(RelationshipGraphCanvas.ContextMenuRequest request)
     {
-        _menu = request;
-        _menuMessage = null;
-        _otherTag = string.Empty;
-        _newTag = string.Empty;
-        _newRecordName = string.Empty;
-        _newRecordTypeId = RecentTypes.FirstOrDefault()?.Id;
-
-        // Read when the menu opens rather than carrying tags on every graph query. At 500 nodes
-        // that would be a much larger response for something most graph loads never look at.
-        _relateQuery = string.Empty;
-        _relateSuggestions = [];
-        _relateTarget = null;
-        _selectedAreSource = true;
-        _relateExpired = false;
-        _relateExpiresOn = string.Empty;
-        _editingRelationship = null;
-        _confirmDeleteRelationshipId = null;
-        _menuRelationships = [];
-        _menuRelationshipTotal = 0;
-
-        _tagVocabulary = await TagVocabulary.ListVocabularyAsync();
-        _menuRecordTags = await TagVocabulary.ListForRecordsAsync(MenuTargets);
-        _relationshipTypes = [.. (await Relationships.ListTypesAsync())
-            .Where(type => type.Lifecycle == RelationshipLifecycle.Active)];
-        if (_preferencesModule is not null)
+        try
         {
-            string domain = CurrentDomain.Id.ToString("D");
-            _recentTags = await _preferencesModule.InvokeAsync<string[]>("loadRecent", "tags", domain);
-            _recentTypeIds = await _preferencesModule.InvokeAsync<string[]>("loadRecent", "types", domain);
-            _recentRelationshipTypeIds = await _preferencesModule.InvokeAsync<string[]>("loadRecent", "relationships", domain);
-            string remembered = await _preferencesModule.InvokeAsync<string>("loadSetting", "menu-tab", nameof(MenuTab.Info));
-            _menuTab = Enum.TryParse(remembered, out MenuTab tab) ? tab : MenuTab.Info;
-        }
+            _menu = request;
+            _menuMessage = null;
+            _otherTag = string.Empty;
+            _newTag = string.Empty;
+            _newRecordName = string.Empty;
+            _newRecordTypeId = RecentTypes.FirstOrDefault()?.Id;
 
-        // A menu asked for on a line is about that line, so it opens on the tab that can act on
-        // it and does not wait to be told which of three jobs it is for.
-        if (_menu.RelationshipId is not null)
-        {
-            _menuTab = MenuTab.Relationships;
-        }
+            // Read when the menu opens rather than carrying tags on every graph query. At 500 nodes
+            // that would be a much larger response for something most graph loads never look at.
+            _relateQuery = string.Empty;
+            _relateSuggestions = [];
+            _relateTarget = null;
+            _selectedAreSource = true;
+            _relateExpired = false;
+            _relateExpiresOn = string.Empty;
+            _editingRelationship = null;
+            _confirmDeleteRelationshipId = null;
+            _menuRelationships = [];
+            _menuRelationshipTotal = 0;
 
-        await LoadMenuRecordAsync();
-        await LoadMenuRelationshipsAsync();
-
-        // Right-clicking a line is already a choice of relationship, so its editor opens filled in
-        // rather than making the operator find the same line again in a list.
-        if (_menu.RelationshipId is Guid asked)
-        {
-            RelationshipView? picked = _menuRelationships.FirstOrDefault(view => view.Id == asked);
-            if (picked is not null)
+            _tagVocabulary = await TagVocabulary.ListVocabularyAsync();
+            _menuRecordTags = await TagVocabulary.ListForRecordsAsync(MenuTargets);
+            _relationshipTypes = [.. (await Relationships.ListTypesAsync())
+                .Where(type => type.Lifecycle == RelationshipLifecycle.Active)];
+            if (_preferencesModule is not null)
             {
-                StartEditRelationship(picked);
+                string domain = CurrentDomain.Id.ToString("D");
+                _recentTags = await _preferencesModule.InvokeAsync<string[]>("loadRecent", "tags", domain);
+                _recentTypeIds = await _preferencesModule.InvokeAsync<string[]>("loadRecent", "types", domain);
+                _recentRelationshipTypeIds = await _preferencesModule.InvokeAsync<string[]>("loadRecent", "relationships", domain);
+                string remembered = await _preferencesModule.InvokeAsync<string>("loadSetting", "menu-tab", nameof(MenuTab.Info));
+                _menuTab = Enum.TryParse(remembered, out MenuTab tab) ? tab : MenuTab.Info;
             }
+
+            // A menu asked for on a line is about that line, so it opens on the tab that can act on
+            // it and does not wait to be told which of three jobs it is for.
+            if (_menu.RelationshipId is not null)
+            {
+                _menuTab = MenuTab.Relationships;
+            }
+
+            await LoadMenuRecordAsync();
+            await LoadMenuRelationshipsAsync();
+
+            // Right-clicking a line is already a choice of relationship, so its editor opens filled in
+            // rather than making the operator find the same line again in a list.
+            if (_menu.RelationshipId is Guid asked)
+            {
+                RelationshipView? picked = _menuRelationships.FirstOrDefault(view => view.Id == asked);
+                if (picked is not null)
+                {
+                    StartEditRelationship(picked);
+                }
+            }
+
+            _relationshipTypeId = RecentRelationshipTypes.FirstOrDefault()?.Id;
+
         }
-
-        _relationshipTypeId = RecentRelationshipTypes.FirstOrDefault()?.Id;
-
-        StateHasChanged();
+        catch (Microsoft.JSInterop.JSDisconnectedException error)
+        {
+            throw new TaskCanceledException("The browser disconnected before the operation finished.", error);
+        }
     }
 
     private void CloseMenu()
@@ -1732,14 +1752,21 @@
 
     private async Task ChooseTabAsync(MenuTab tab)
     {
-        _menuTab = tab;
-        if (_preferencesModule is not null)
+        try
         {
-            await _preferencesModule.InvokeVoidAsync("saveSetting", "menu-tab", tab.ToString());
-        }
+            _menuTab = tab;
+            if (_preferencesModule is not null)
+            {
+                await _preferencesModule.InvokeVoidAsync("saveSetting", "menu-tab", tab.ToString());
+            }
 
-        await LoadMenuRecordAsync();
-        await LoadMenuRelationshipsAsync();
+            await LoadMenuRecordAsync();
+            await LoadMenuRelationshipsAsync();
+        }
+        catch (Microsoft.JSInterop.JSDisconnectedException error)
+        {
+            throw new TaskCanceledException("The browser disconnected before the operation finished.", error);
+        }
     }
 
     /// <summary>Left and right move between tabs, which is what a tablist is expected to do.</summary>
@@ -2424,18 +2451,25 @@
 
     private async Task RememberRecentAsync(string kind, string value)
     {
-        if (_preferencesModule is null)
+        try
         {
-            return;
-        }
+            if (_preferencesModule is null)
+            {
+                return;
+            }
 
-        string[] next = await _preferencesModule.InvokeAsync<string[]>(
-            "rememberRecent", kind, CurrentDomain.Id.ToString("D"), value, RecentCount);
-        switch (kind)
+            string[] next = await _preferencesModule.InvokeAsync<string[]>(
+                "rememberRecent", kind, CurrentDomain.Id.ToString("D"), value, RecentCount);
+            switch (kind)
+            {
+                case "tags": _recentTags = next; break;
+                case "relationships": _recentRelationshipTypeIds = next; break;
+                default: _recentTypeIds = next; break;
+            }
+        }
+        catch (Microsoft.JSInterop.JSDisconnectedException error)
         {
-            case "tags": _recentTags = next; break;
-            case "relationships": _recentRelationshipTypeIds = next; break;
-            default: _recentTypeIds = next; break;
+            throw new TaskCanceledException("The browser disconnected before the operation finished.", error);
         }
     }
 
@@ -2468,18 +2502,25 @@
     /// </summary>
     private async Task AutoSaveChangedAsync(ChangeEventArgs args)
     {
-        _autoSave = args.Value is true;
-        if (_preferencesModule is not null)
+        try
         {
-            await _preferencesModule.InvokeVoidAsync(
-                "saveDomainSetting", "autosave", CurrentDomain.Id.ToString("D"), _autoSave ? "on" : "off");
-        }
+            _autoSave = args.Value is true;
+            if (_preferencesModule is not null)
+            {
+                await _preferencesModule.InvokeVoidAsync(
+                    "saveDomainSetting", "autosave", CurrentDomain.Id.ToString("D"), _autoSave ? "on" : "off");
+            }
 
-        if (_autoSave && _isDirty)
+            if (_autoSave && _isDirty)
+            {
+                // Turning it on with changes already made saves them, rather than waiting for the next
+                // nudge to notice work that is already sitting there unsaved.
+                ScheduleAutoSave();
+            }
+        }
+        catch (Microsoft.JSInterop.JSDisconnectedException error)
         {
-            // Turning it on with changes already made saves them, rather than waiting for the next
-            // nudge to notice work that is already sitting there unsaved.
-            ScheduleAutoSave();
+            throw new TaskCanceledException("The browser disconnected before the operation finished.", error);
         }
     }
 
@@ -2539,31 +2580,45 @@
 
     private async Task ConfirmNavigationAsync(LocationChangingContext context)
     {
-        if (!ShouldWarnAboutUnsavedChanges || _allowNavigation)
+        try
         {
-            return;
-        }
+            if (!ShouldWarnAboutUnsavedChanges || _allowNavigation)
+            {
+                return;
+            }
 
-        context.PreventNavigation();
-        bool leave = await JS.InvokeAsync<bool>(
-            "confirm",
-            "You have unsaved graph changes. Leave this page and discard them?");
-        if (leave)
+            context.PreventNavigation();
+            bool leave = await JS.InvokeAsync<bool>(
+                "confirm",
+                "You have unsaved graph changes. Leave this page and discard them?");
+            if (leave)
+            {
+                _allowNavigation = true;
+                Navigation.NavigateTo(context.TargetLocation);
+            }
+        }
+        catch (Microsoft.JSInterop.JSDisconnectedException error)
         {
-            _allowNavigation = true;
-            Navigation.NavigateTo(context.TargetLocation);
+            throw new TaskCanceledException("The browser disconnected before the operation finished.", error);
         }
     }
 
     private async Task SaveRecordTypePreferencesAsync()
     {
-        if (_preferencesModule is not null)
+        try
         {
-            string[] hidden = [.. GraphRecordTypeVisibility.Hidden(
-                _recordTypes.Select(type => type.Id), _selectedRecordTypeIds)];
-            await _preferencesModule.InvokeVoidAsync(
-                "saveHiddenRecordTypeIds",
-                new object?[] { CurrentDomain.Id.ToString("D"), hidden });
+            if (_preferencesModule is not null)
+            {
+                string[] hidden = [.. GraphRecordTypeVisibility.Hidden(
+                    _recordTypes.Select(type => type.Id), _selectedRecordTypeIds)];
+                await _preferencesModule.InvokeVoidAsync(
+                    "saveHiddenRecordTypeIds",
+                    new object?[] { CurrentDomain.Id.ToString("D"), hidden });
+            }
+        }
+        catch (Microsoft.JSInterop.JSDisconnectedException error)
+        {
+            throw new TaskCanceledException("The browser disconnected before the operation finished.", error);
         }
     }
 

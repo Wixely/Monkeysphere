@@ -50,7 +50,7 @@ public static class ICalendarExport
                 limit = 74;
             }
 
-            target.Append(rune.ToString());
+            target.Append(rune);
             octets += runeOctets;
         }
 

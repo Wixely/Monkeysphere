@@ -54,7 +54,9 @@ public sealed class HttpBackstageAccount(IHttpContextAccessor accessor, Authenti
 
         try
         {
+#pragma warning disable BL0013 // Each authorization check reads current state; no state is cached.
             Task<AuthenticationState> state = authentication.GetAuthenticationStateAsync();
+#pragma warning restore BL0013
             return state.IsCompletedSuccessfully ? state.Result.User : null;
         }
         catch (InvalidOperationException)
