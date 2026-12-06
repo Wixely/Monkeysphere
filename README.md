@@ -54,6 +54,10 @@ Then run:
 
 The default development address is `http://localhost:5080`. Production deployments serve HTTP and must use a correctly configured trusted HTTPS reverse proxy when transport confidentiality is required.
 
+Set `MONKEYSPHERE_TRUSTED_PROXIES` to the comma-separated IP addresses of trusted proxies.
+Forwarded client address, scheme and hostname are accepted only from those proxies, so login
+redirects retain the public HTTPS hostname. Recheck the addresses after proxy network changes.
+
 ## Optional remote access
 
 HTTP API and MCP support are compiled in but unavailable by default. A deployment must explicitly enable the DnaX master gate and the desired surface, provide a stable deployment identifier, configure the trusted HTTPS/proxy boundary, and restart. The administrator can then create a one-time credential, rotate the randomized endpoint, and activate that surface from the Remote access page. API and MCP use separate credentials; anonymous MCP is not supported.
